@@ -47,12 +47,19 @@ bool RT_LSTM::isValid(const nlohmann::json& weights_json)
         if (! weights.contains(name))
             return false;
 
+    // They are added up
+    const auto& bias_ih = weights["rec.bias_ih_l0"];
+    const auto& bias_hh = weights["rec.bias_hh_l0"];
+    if (! isMatrix(bias_ih, 160, 0) || ! isMatrix(bias_hh, 160, 0))
+        return false;
+    for (size_t i = 0; i < 160; ++i)
+        if (! std::isfinite(bias_ih[i].get<float>() + bias_hh[i].get<float>()))
+            return false;
+
     const auto inputs = data["input_size"].get<int64_t>();
     return data.contains("unit_type") && data["unit_type"] == "LSTM" && data["hidden_size"] == 40 && (inputs == 1 || inputs == 2)
         && isMatrix(weights["rec.weight_ih_l0"], 160, (size_t) inputs)
         && isMatrix(weights["rec.weight_hh_l0"], 160, 40)
-        && isMatrix(weights["rec.bias_ih_l0"], 160, 0)
-        && isMatrix(weights["rec.bias_hh_l0"], 160, 0)
         && isMatrix(weights["lin.weight"], 1, 40)
         && isMatrix(weights["lin.bias"], 1, 0);
 }
@@ -117,6 +124,9 @@ void RT_LSTM::process(const float* inData, float* outData, int numSamples)
 
 void RT_LSTM::process(const float* inData, float param, float* outData, int numSamples)
 {
+    if (numSamples == 0) // no step to share out among them
+        return;
+
     // Check for parameter changes for smoothing calculations
     if (param != previousParam1) {
         steppedValue1 = (param - previousParam1) / numSamples;

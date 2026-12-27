@@ -1,5 +1,5 @@
 # Proteus as a WCLAP, see circuit-forge/cmake/circuit-forge.cmake for the two configurations.
-# Submodules: modules/{chowdsp_utils,json,libsamplerate,RTNeural} and RTNeural's own modules/xsimd.
+# Submodules: modules/{json,libsamplerate,RTNeural} and RTNeural's own modules/xsimd.
 cmake_minimum_required(VERSION 3.25)
 project(proteus-wclap VERSION 1.2.0 LANGUAGES C CXX ASM)
 
@@ -33,7 +33,7 @@ target_compile_definitions(samplerate PRIVATE PACKAGE="libsamplerate" VERSION="0
     ENABLE_SINC_FAST_CONVERTER=1 ENABLE_SINC_MEDIUM_CONVERTER=1 ENABLE_SINC_BEST_CONVERTER=1)
 target_compile_options(samplerate PRIVATE ${CIRCUIT_FORGE_COMPILE_OPTIONS} -w)
 
-set(SOURCES resampling.cpp)
+set(SOURCES)
 foreach(name Eq4Band PluginProcessor RTNeuralLSTM)
     list(APPEND SOURCES "${ROOT}/src/${name}.cpp")
 endforeach()
@@ -56,9 +56,9 @@ else()
     set(TARGET proteus_module)
 endif()
 target_include_directories(${TARGET} PRIVATE . shim/src "${CMAKE_BINARY_DIR}/sse" "${CMAKE_CURRENT_BINARY_DIR}/generated" "${ROOT}/src"
-    "${MODULES}/chowdsp_utils/modules" "${MODULES}/json/include" "${MODULES}/RTNeural" "${MODULES}/RTNeural/modules/xsimd/include")
+    "${MODULES}/json/include" "${MODULES}/RTNeural" "${MODULES}/RTNeural/modules/xsimd/include")
 target_compile_definitions(${TARGET} PRIVATE __SSE__=1 __SSE2__=1 __SSE3__=1 __SSSE3__=1 __SSE4_1__=1 PROTEUS_WEB=1
-    CHOWDSP_USE_LIBSAMPLERATE=1 RTNEURAL_DEFAULT_ALIGNMENT=16 RTNEURAL_USE_XSIMD=1)
+    RTNEURAL_DEFAULT_ALIGNMENT=16 RTNEURAL_USE_XSIMD=1)
 target_compile_options(${TARGET} PRIVATE -w)
 target_link_libraries(${TARGET} PRIVATE circuit_forge_juce samplerate)
 

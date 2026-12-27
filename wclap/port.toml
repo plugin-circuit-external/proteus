@@ -1,12 +1,12 @@
 title = "Proteus"
-description = "Plays neural network captures of amplifiers and pedals, with equaliser and cabinet"
+description = "Plays neural network captures of amplifiers and pedals, with equaliser and cabinet. Its cabinet impulse response is another one than the original's, so it sounds different with the IR switch on."
 authors = ["Keith Bloemer (GuitarML)"]
 license = "GPL-3.0-only"
 
 [upstream]
 repository = "https://github.com/GuitarML/Proteus"
 commit = "3073c418823b3c32e7a1ebfab74c7f72c0db9761"
-changes = "Built for WebAssembly, with the editor as a separate web module. A session keeps its model, damaged models are refused, the cabinet's impulse response is another one, and the equaliser's code and the drawing of the knobs are written anew."
+changes = "Built for WebAssembly, with the editor as a separate web module. A session keeps its model, damaged models are refused, the cabinet's impulse response is another one, so with the IR switch on it sounds different from the original, blocks no longer drop out at 88.2 kHz and more, and the equaliser's code and the drawing of the knobs are written anew."
 
 [[component]]
 name = "RTNeural"
@@ -23,16 +23,6 @@ url = "https://github.com/xtensor-stack/xsimd"
 revision = "dbba514"
 paths = ["modules/RTNeural/modules/xsimd/include"]
 notice = ["modules/RTNeural/modules/xsimd/LICENSE"]
-
-[[component]]
-name = "chowdsp_utils"
-license = "GPL-3.0-only"
-url = "https://github.com/Chowdhury-DSP/chowdsp_utils"
-revision = "50563b5a"
-copyright = ["Copyright (c) Jatin Chowdhury, Chowdhury DSP"]
-note = "only the resampling processors"
-paths = ["modules/chowdsp_utils/modules/chowdsp_dsp/Resampling"]
-notice = ["LICENSE.txt"]
 
 [[component]]
 name = "libsamplerate"

@@ -137,6 +137,26 @@ void ProteusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
     // Set up IR
     cabSimIRa.prepare(spec);
 
+
+    reset();
+    setLatencySamples(resampler.getLatencySamples());
+}
+
+void ProteusAudioProcessor::reset()
+{
+    // Not at once: a model may be on its way in from the message thread
+    needsReset = true;
+}
+
+void ProteusAudioProcessor::clearAll()
+{
+    LSTM->reset();
+    LSTM2->reset();
+    resampler.reset();
+    dcBlocker.reset();
+    eq4band.reset();
+    eq4band2.reset();
+    cabSimIRa.reset();
 }
 
 void ProteusAudioProcessor::releaseResources()
@@ -174,6 +194,9 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 {
     ScopedNoDenormals noDenormals;
 
+    if (needsReset.exchange(false))
+        clearAll();
+
     auto driveValue = static_cast<float> (driveParam->load());
     auto masterValue = static_cast<float> (masterParam->load());
     auto bassValue = static_cast<float> (bassParam->load());
@@ -182,11 +205,20 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 
     // Setup Audio Data
     const int numSamples = buffer.getNumSamples();
+
+    // What is no number becomes 0, and more than +40 dBFS is no signal either: it would ring for seconds
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* input = buffer.getWritePointer(ch);
+        for (int i = 0; i < numSamples; ++i)
+            input[i] = std::isfinite(input[i]) ? jlimit(-100.0f, 100.0f, input[i]) : 0.0f;
+    }
     const int numInputChannels = getTotalNumInputChannels();
     const int sampleRate = getSampleRate();
 
     dsp::AudioBlock<float> block(buffer);
     dsp::ProcessContextReplacing<float> context(block);
+    resampler.keepInput(block);
 
     // Overdrive Pedal ================================================================== 
     if (fw_state == 1 && model_loaded == true) {
@@ -276,6 +308,19 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
                 buffer.applyGainRamp(0, (int)buffer.getNumSamples(), masterValue / 2, masterValue);
             pauseVolume -= 1;
         }
+    }
+    else {
+        resampler.bypass(block);
+    }
+
+    // An output that is no number would stay in the filters and networks for good
+    float sum = 0.0f;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+        for (int i = 0; i < numSamples; ++i)
+            sum += std::abs(buffer.getSample(ch, i));
+    if (! std::isfinite(sum)) {
+        buffer.clear();
+        clearAll();
     }
 }
 

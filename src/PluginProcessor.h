@@ -26,6 +26,7 @@
 
 #include <nlohmann/json.hpp>
 #include "RTNeuralLSTM.h"
+#include "Resampler.h"
 #include "Eq4Band.h"
 #include "CabSim.h"
 
@@ -42,6 +43,9 @@ public:
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
+    void reset() override;
+    void clearAll();
+    std::atomic<bool> needsReset { false };
 
    #ifndef JucePlugin_PreferredChannelConfigurations
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
@@ -125,7 +129,7 @@ private:
 
     dsp::ProcessorDuplicator<dsp::IIR::Filter<float>, dsp::IIR::Coefficients<float>> dcBlocker;
 
-    chowdsp::ResampledProcess<chowdsp::ResamplingTypes::SRCResampler<>> resampler;
+    Resampler resampler;
 
     // IR processing
     CabSim cabSimIRa;
