@@ -1,0 +1,72 @@
+title = "Proteus"
+description = "Plays neural network captures of amplifiers and pedals, with equaliser and cabinet"
+authors = ["Keith Bloemer (GuitarML)"]
+license = "GPL-3.0-only"
+
+[upstream]
+repository = "https://github.com/GuitarML/Proteus"
+commit = "3073c418823b3c32e7a1ebfab74c7f72c0db9761"
+changes = "Built for WebAssembly, with the editor as a separate web module. A session keeps its model, damaged models are refused, the cabinet's impulse response is another one, and the equaliser's code and the drawing of the knobs are written anew."
+
+[[component]]
+name = "RTNeural"
+license = "BSD-3-Clause"
+url = "https://github.com/jatinchowdhury18/RTNeural"
+revision = "0ffc489f"
+paths = ["modules/RTNeural/RTNeural"]
+notice = ["modules/RTNeural/LICENSE"]
+
+[[component]]
+name = "xsimd"
+license = "BSD-3-Clause"
+url = "https://github.com/xtensor-stack/xsimd"
+revision = "dbba514"
+paths = ["modules/RTNeural/modules/xsimd/include"]
+notice = ["modules/RTNeural/modules/xsimd/LICENSE"]
+
+[[component]]
+name = "chowdsp_utils"
+license = "GPL-3.0-only"
+url = "https://github.com/Chowdhury-DSP/chowdsp_utils"
+revision = "50563b5a"
+copyright = ["Copyright (c) Jatin Chowdhury, Chowdhury DSP"]
+note = "only the resampling processors"
+paths = ["modules/chowdsp_utils/modules/chowdsp_dsp/Resampling"]
+notice = ["LICENSE.txt"]
+
+[[component]]
+name = "libsamplerate"
+license = "BSD-2-Clause"
+url = "https://github.com/libsndfile/libsamplerate"
+version = "0.2.2"
+revision = "4909e679"
+paths = ["modules/libsamplerate"]
+notice = ["modules/libsamplerate/COPYING"]
+
+[[component]]
+name = "JSON for Modern C++"
+license = "MIT"
+url = "https://github.com/nlohmann/json"
+revision = "10344907"
+paths = ["modules/json/include"]
+notice = ["modules/json/LICENSE.MIT"]
+
+[[component]]
+name = "Proteus's pictures"
+kind = "artwork"
+license = "GPL-3.0-only"
+url = "https://github.com/GuitarML/Proteus"
+copyright = ["GuitarML, graphics by John Stutts and Stefan Schmidt"]
+note = "the amplifier, knobs and switch, published by the author as part of the plugin"
+paths = ["resources"]
+notice = ["LICENSE.txt"]
+
+[[component]]
+name = "Cabinet response"
+kind = "samples"
+license = "GPL-3.0-only"
+url = "https://github.com/plugin-circuit-external/proteus"
+copyright = ["Plugin Circuit"]
+note = "calculated by make_cabinet.py, instead of the original's default_ir.wav"
+paths = ["wclap/cabinet"]
+notice = ["LICENSE.txt"]

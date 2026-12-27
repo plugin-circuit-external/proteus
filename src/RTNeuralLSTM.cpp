@@ -17,17 +17,52 @@ Vec2d transpose(const Vec2d& x)
     return y;
 }
 
+static bool isMatrix(const nlohmann::json& json, size_t rows, size_t columns)
+{
+    // columns = 0: a list of numbers
+    if (! json.is_array() || json.size() != rows)
+        return false;
+
+    for (const auto& row : json) {
+        if (columns > 0 ? ! isMatrix(row, columns, 0) : ! row.is_number() || ! std::isfinite(row.get<float>()))
+            return false;
+    }
+    return true;
+}
+
+bool RT_LSTM::isValid(const nlohmann::json& weights_json)
+{
+    if (! weights_json.is_object() || ! weights_json.contains("model_data") || ! weights_json.contains("state_dict"))
+        return false;
+
+    const auto& data = weights_json["model_data"];
+    const auto& weights = weights_json["state_dict"];
+    if (! data.is_object() || ! weights.is_object())
+        return false;
+
+    for (const char* name : { "input_size", "hidden_size" })
+        if (! data.contains(name) || ! data[name].is_number_integer())
+            return false;
+    for (const char* name : { "rec.weight_ih_l0", "rec.weight_hh_l0", "rec.bias_ih_l0", "rec.bias_hh_l0", "lin.weight", "lin.bias" })
+        if (! weights.contains(name))
+            return false;
+
+    const auto inputs = data["input_size"].get<int64_t>();
+    return data.contains("unit_type") && data["unit_type"] == "LSTM" && data["hidden_size"] == 40 && (inputs == 1 || inputs == 2)
+        && isMatrix(weights["rec.weight_ih_l0"], 160, (size_t) inputs)
+        && isMatrix(weights["rec.weight_hh_l0"], 160, 40)
+        && isMatrix(weights["rec.bias_ih_l0"], 160, 0)
+        && isMatrix(weights["rec.bias_hh_l0"], 160, 0)
+        && isMatrix(weights["lin.weight"], 1, 40)
+        && isMatrix(weights["lin.bias"], 1, 0);
+}
+
 template <typename T1>
-void RT_LSTM::set_weights(T1 model, const char* filename)
+void RT_LSTM::set_weights(T1 model, const nlohmann::json& weights_json)
 {
     // Initialize the correct model
     auto& lstm = (*model).template get<0>();
     auto& dense = (*model).template get<1>();
-
-    // read a JSON file
-    std::ifstream i2(filename);
-    nlohmann::json weights_json;
-    i2 >> weights_json;
 
     Vec2d lstm_weights_ih = weights_json["/state_dict/rec.weight_ih_l0"_json_pointer];
     lstm.setWVals(transpose(lstm_weights_ih));
@@ -48,26 +83,18 @@ void RT_LSTM::set_weights(T1 model, const char* filename)
     dense.setBias(dense_bias.data());
    
 }
-void RT_LSTM::load_json(const char* filename)
+void RT_LSTM::load_json(const nlohmann::json& weights_json)
 {
-    // Read in the JSON file
-    std::ifstream i2(filename);
-    nlohmann::json weights_json;
-    i2 >> weights_json;
-
     // Get the input size of the JSON file
     int input_size_json = weights_json["/model_data/input_size"_json_pointer];
     input_size = input_size_json;
 
     // Load the appropriate model
     if (input_size == 1) {
-        set_weights(&model, filename);
+        set_weights(&model, weights_json);
     }
     else if (input_size == 2) {
-        set_weights(&model_cond1, filename);
-    }
-    else if (input_size == 3) {
-        set_weights(&model_cond2, filename);
+        set_weights(&model_cond1, weights_json);
     }
 }
 
@@ -114,14 +141,3 @@ void RT_LSTM::process(const float* inData, float param, float* outData, int numS
     }
     previousParam1 = param;
 }
-
-void RT_LSTM::process(const float* inData, float param1, float param2, float* outData, int numSamples)
-{
-    for (int i = 0; i < numSamples; ++i) {
-        inArray2[0] = inData[i];
-        inArray2[1] = param1;
-        inArray2[2] = param2;
-        outData[i] = model_cond2.forward(inArray2) + inData[i];
-    }
-}
-

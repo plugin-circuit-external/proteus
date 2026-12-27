@@ -72,10 +72,12 @@ public:
     void getStateInformation (MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    void set_ampEQ(float bass_slider, float mid_slider, float treble_slider);
-
     // Files and configuration
-    void loadConfig(File configFile);
+    /** Both return false and change nothing if it isn't a model for this plugin. */
+    bool loadConfig(File configFile);
+    bool loadModel(const String& fileName, const String& json);
+
+    static bool isModel(const String& json);
 
     // Pedal/amp states
     int fw_state = 1;       // 0 = off, 1 = on
@@ -94,7 +96,7 @@ public:
 
     bool conditioned = false;
 
-    const char* char_filename = "";
+    String model_json; // the file of the model that is loaded, empty without one
 
     int pauseVolume = 3;
 
@@ -115,8 +117,11 @@ private:
     float previousMasterValue = 0.5;
     //float steppedValue1 = 0.0;
 
-    RT_LSTM LSTM;
-    RT_LSTM LSTM2;
+    void loadSavedModel(const String& path, const String& data);
+
+    std::unique_ptr<RT_LSTM> LSTM = std::make_unique<RT_LSTM>();
+    std::unique_ptr<RT_LSTM> LSTM2 = std::make_unique<RT_LSTM>();
+    String model_data; // model_json as the state has it, made when it is needed
 
     dsp::ProcessorDuplicator<dsp::IIR::Filter<float>, dsp::IIR::Coefficients<float>> dcBlocker;
 

@@ -10,6 +10,9 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#if PROTEUS_WEB
+ #include "model_files.h"
+#endif
 
 //==============================================================================
 ProteusAudioProcessorEditor::ProteusAudioProcessorEditor (ProteusAudioProcessor& p)
@@ -172,40 +175,23 @@ void ProteusAudioProcessorEditor::resized()
     ampTrebleKnob.setBounds(340, 131, 62, 62);
 }
 
-bool ProteusAudioProcessorEditor::isValidFormat(File configFile)
-{
-    // Read in the JSON file
-    String path = configFile.getFullPathName();
-    const char* char_filename = path.toUTF8();
-
-    std::ifstream i2(char_filename);
-    nlohmann::json weights_json;
-    i2 >> weights_json;
-
-    int hidden_size_temp = 0;
-    std::string network = "";
-
-    // Check that the hidden_size and unit_type fields exist and are correct
-    if (weights_json.contains("/model_data/unit_type"_json_pointer) == true && weights_json.contains("/model_data/hidden_size"_json_pointer) == true) {
-        // Get the input size of the JSON file
-        int input_size_json = weights_json["/model_data/hidden_size"_json_pointer];
-        std::string network_temp = weights_json["/model_data/unit_type"_json_pointer];
-
-        network = network_temp;
-        hidden_size_temp = input_size_json;
-    } else {
-        return false;
-    }
-    
-    if (hidden_size_temp == 40 && network == "LSTM") {
-        return true;
-    } else {
-        return false;
-    }
-}
-
 void ProteusAudioProcessorEditor::loadButtonClicked()
-{ 
+{
+   #if PROTEUS_WEB
+    // The page asks for files, not for folders, and gives copies of them
+    myChooser = std::make_unique<FileChooser> ("Select models", processor.folder, "*.json");
+    myChooser->launchAsync (FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::canSelectMultipleItems,
+                            [this] (const FileChooser& chooser)
+    {
+        const auto added = model_files::add (chooser.getResults(), processor.folder, ProteusAudioProcessor::isModel);
+        if (added.existsAsFile())
+        {
+            processor.loadConfig (added);
+            loadFromFolder();
+            repaint();
+        }
+    });
+   #else
     myChooser = std::make_unique<FileChooser> ("Select a folder to load models from",
                                                processor.folder,
                                                "*.json");
@@ -214,89 +200,50 @@ void ProteusAudioProcessorEditor::loadButtonClicked()
  
     myChooser->launchAsync (folderChooserFlags, [this] (const FileChooser& chooser)                
     {
-        if (!chooser.getResult().exists()) {
-                return;
-        }
-        processor.model_loaded = false;
-        Array<File> files;
-        if (chooser.getResult().existsAsFile()) { // If a file is selected
+        const auto result = chooser.getResult();
+        if (!result.exists())
+            return;
 
-            if (isValidFormat(chooser.getResult())) {
-                processor.saved_model = chooser.getResult();
-            }
+        processor.folder = result.isDirectory() ? result : result.getParentDirectory();
+        if (result.existsAsFile())
+            processor.loadConfig(result);
+        else
+            for (const auto& file : findModels())
+                if (processor.loadConfig(file))
+                    break;
 
-            files = chooser.getResult().getParentDirectory().findChildFiles(2, false, "*.json");
-            processor.folder = chooser.getResult().getParentDirectory();
-
-        } else if (chooser.getResult().isDirectory()){ // Else folder is selected
-            files = chooser.getResult().findChildFiles(2, false, "*.json");
-            processor.folder = chooser.getResult();
-        }
-        
-        processor.jsonFiles.clear();
-
-        modelSelect.clear();
-
-        if (files.size() > 0) {
-            for (auto file : files) {
-
-                if (isValidFormat(file)) {
-                    modelSelect.addItem(file.getFileNameWithoutExtension(), processor.jsonFiles.size() + 1);
-                    processor.jsonFiles.push_back(file);
-                    processor.num_models += 1;
-                }
-            }
-            if (chooser.getResult().existsAsFile()) {
-                
-                if (isValidFormat(chooser.getResult()) == true) {
-                    modelSelect.setText(processor.saved_model.getFileNameWithoutExtension());
-                    processor.loadConfig(processor.saved_model);
-                }
-            }
-            else {
-                if (!processor.jsonFiles.empty()) {
-                    modelSelect.setSelectedItemIndex(0, juce::NotificationType::dontSendNotification);
-                    modelSelectChanged();
-                }
-            }
-        } else {
-            processor.saved_model = ""; // Clear the saved model since there's nothing in the dropdown
-        }
+        loadFromFolder();
+        repaint();
     });
-    
+   #endif
+}
+
+Array<File> ProteusAudioProcessorEditor::findModels() const
+{
+    auto files = processor.folder.findChildFiles(2, false, "*.json");
+    files.sort();
+    return files;
 }
 
 void ProteusAudioProcessorEditor::loadFromFolder()
 {
-    processor.model_loaded = false;
-    Array<File> files;
-    files = processor.folder.findChildFiles(2, false, "*.json");
-
     processor.jsonFiles.clear();
-    modelSelect.clear();
+    modelSelect.clear(juce::NotificationType::dontSendNotification);
 
-    if (files.size() > 0) {
-        for (auto file : files) {
-            
-            if (isValidFormat(file)) {
-                modelSelect.addItem(file.getFileNameWithoutExtension(), processor.jsonFiles.size() + 1);
-                processor.jsonFiles.push_back(file);
-                processor.num_models += 1;
-            }
-        }
-        // Try to load model from saved_model, if it doesnt exist and jsonFiles is not empty, load the first model (if it exists and is valid format)
-        if (!processor.jsonFiles.empty()) {
-            if (processor.saved_model.existsAsFile() && isValidFormat(processor.saved_model)) {
-                processor.loadConfig(processor.saved_model);
-                modelSelect.setText(processor.saved_model.getFileNameWithoutExtension(), juce::NotificationType::dontSendNotification);
-            } else {
-                if (processor.jsonFiles[0].existsAsFile() && isValidFormat(processor.jsonFiles[0])) {
-                    processor.loadConfig(processor.jsonFiles[0]);
-                    modelSelect.setText(processor.jsonFiles[0].getFileNameWithoutExtension(), juce::NotificationType::dontSendNotification);
-                }
-            }
-        }
+    for (const auto& file : findModels()) {
+        if (! ProteusAudioProcessor::isModel(file.loadFileAsString()))
+            continue;
+        processor.jsonFiles.push_back(file);
+        modelSelect.addItem(file.getFileNameWithoutExtension(), (int) processor.jsonFiles.size());
     }
+    processor.num_models = (int) processor.jsonFiles.size();
+
+    for (int i = 0; i < processor.num_models; ++i)
+        if (processor.jsonFiles[(size_t) i] == processor.saved_model)
+            processor.current_model_index = i;
+
+    if (processor.model_json.isNotEmpty())
+        modelSelect.setText(processor.saved_model.getFileNameWithoutExtension(), juce::NotificationType::dontSendNotification);
 }
 
 
@@ -332,21 +279,17 @@ void ProteusAudioProcessorEditor::cabOnButtonClicked() {
 
 void ProteusAudioProcessorEditor::sliderValueChanged(Slider* slider)
 {
-    // Amp
-    if (slider == &ampBassKnob || slider == &ampMidKnob || slider == &ampTrebleKnob) {
-        processor.set_ampEQ(ampBassKnob.getValue(), ampMidKnob.getValue(), ampTrebleKnob.getValue());
-    }
+    // The processor reads the parameters itself
 }
 
 void ProteusAudioProcessorEditor::modelSelectChanged()
 {
     const int selectedFileIndex = modelSelect.getSelectedItemIndex();
-    if (selectedFileIndex >= 0 && selectedFileIndex < processor.jsonFiles.size() && processor.jsonFiles.empty() == false) { //check if correct 
-        if (processor.jsonFiles[selectedFileIndex].existsAsFile() && isValidFormat(processor.jsonFiles[selectedFileIndex])) {
-            processor.loadConfig(processor.jsonFiles[selectedFileIndex]);
+    if (selectedFileIndex >= 0 && selectedFileIndex < processor.jsonFiles.size()) {
+        if (processor.loadConfig(processor.jsonFiles[selectedFileIndex]))
             processor.current_model_index = selectedFileIndex;
-            processor.saved_model = processor.jsonFiles[selectedFileIndex];
-        }
+        else // not a model for this plugin
+            modelSelect.setText(processor.saved_model.getFileNameWithoutExtension(), juce::NotificationType::dontSendNotification);
     }
     repaint();
 }

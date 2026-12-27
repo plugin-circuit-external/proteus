@@ -9,7 +9,9 @@
 */
 
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
+#if ! PROTEUS_HEADLESS
+ #include "PluginEditor.h"
+#endif
 
 //==============================================================================
 ProteusAudioProcessor::ProteusAudioProcessor()
@@ -37,13 +39,6 @@ ProteusAudioProcessor::ProteusAudioProcessor()
     bassParam = treeState.getRawParameterValue (BASS_ID);
     midParam = treeState.getRawParameterValue (MID_ID);
     trebleParam = treeState.getRawParameterValue (TREBLE_ID);
-
-    auto bassValue = static_cast<float> (bassParam->load());
-    auto midValue = static_cast<float> (midParam->load());
-    auto trebleValue = static_cast<float> (trebleParam->load());
-
-    eq4band.setParameters(bassValue, midValue, trebleValue, 0.0);
-    eq4band2.setParameters(bassValue, midValue, trebleValue, 0.0);
 
     pauseVolume = 3;
 
@@ -136,8 +131,8 @@ void ProteusAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBloc
 
     dcBlocker.prepare (spec); 
 
-    LSTM.reset();
-    LSTM2.reset();
+    LSTM->reset();
+    LSTM2->reset();
 
     // Set up IR
     cabSimIRa.prepare(spec);
@@ -211,10 +206,10 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             {
                 // Apply LSTM model
                 if (ch == 0) {
-                    LSTM.process(block44k.getChannelPointer(0), block44k.getChannelPointer(0), (int)block44k.getNumSamples());
+                    LSTM->process(block44k.getChannelPointer(0), block44k.getChannelPointer(0), (int)block44k.getNumSamples());
                 }
                 else if (ch == 1) {
-                    LSTM2.process(block44k.getChannelPointer(1), block44k.getChannelPointer(1), (int)block44k.getNumSamples());
+                    LSTM2->process(block44k.getChannelPointer(1), block44k.getChannelPointer(1), (int)block44k.getNumSamples());
                 }
             }
             resampler.processOut(block44k, block);
@@ -227,16 +222,19 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
             {
                 // Apply LSTM model
                 if (ch == 0) {
-                    LSTM.process(block44k.getChannelPointer(0), driveValue, block44k.getChannelPointer(0), (int)block44k.getNumSamples());
+                    LSTM->process(block44k.getChannelPointer(0), driveValue, block44k.getChannelPointer(0), (int)block44k.getNumSamples());
                 }
                 else if (ch == 1) {
-                    LSTM2.process(block44k.getChannelPointer(1), driveValue, block44k.getChannelPointer(1), (int)block44k.getNumSamples());
+                    LSTM2->process(block44k.getChannelPointer(1), driveValue, block44k.getChannelPointer(1), (int)block44k.getNumSamples());
                 }
             }
             resampler.processOut(block44k, block);
         }
 
         dcBlocker.process(context);
+
+        eq4band.setParameters(bassValue, midValue, trebleValue, 0.0f);
+        eq4band2.setParameters(bassValue, midValue, trebleValue, 0.0f);
 
         for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         {
@@ -284,12 +282,20 @@ void ProteusAudioProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer
 //==============================================================================
 bool ProteusAudioProcessor::hasEditor() const
 {
+   #if PROTEUS_HEADLESS
+    return false;
+   #else
     return true; // (change this to false if you choose to not supply an editor)
+   #endif
 }
 
 AudioProcessorEditor* ProteusAudioProcessor::createEditor()
 {
+   #if PROTEUS_HEADLESS
+    return nullptr;
+   #else
     return new ProteusAudioProcessorEditor (*this);
+   #endif
 }
 
 //==============================================================================
@@ -306,6 +312,18 @@ void ProteusAudioProcessor::getStateInformation (MemoryBlock& destData)
     xml->setAttribute("saved_model", saved_model.getFullPathName().toStdString());
     xml->setAttribute("current_model_index", current_model_index);
     xml->setAttribute ("cab_state", cab_state);
+
+    // The file may be gone when the session is opened again, or be on another computer
+    if (model_json.isNotEmpty())
+    {
+        if (model_data.isEmpty())
+        {
+            MemoryOutputStream compressed;
+            GZIPCompressorOutputStream (compressed).write (model_json.toRawUTF8(), model_json.getNumBytesAsUTF8());
+            model_data = Base64::toBase64 (compressed.getData(), compressed.getDataSize());
+        }
+        xml->setAttribute ("model_data", model_data);
+    }
     copyXmlToBinary (*xml, destData);
 
 }
@@ -321,54 +339,124 @@ void ProteusAudioProcessor::setStateInformation (const void* data, int sizeInByt
     {
         if (xmlState->hasTagName (treeState.state.getType()))
         {
+            const auto data = xmlState->getStringAttribute ("model_data");
+            xmlState->removeAttribute ("model_data");
+
+            // A value that is no number would stay in the filters: such a parameter gets its default
+            for (auto* parameter = xmlState->getFirstChildElement(); parameter != nullptr;)
+            {
+                auto* next = parameter->getNextElement();
+                if (! std::isfinite ((float) parameter->getDoubleAttribute ("value")))
+                    xmlState->removeChildElement (parameter, true);
+                parameter = next;
+            }
             treeState.replaceState (juce::ValueTree::fromXml (*xmlState));
-            fw_state = xmlState->getBoolAttribute ("fw_state");
-            File temp_saved_model = xmlState->getStringAttribute("saved_model");
-            saved_model = temp_saved_model;
+            fw_state = xmlState->getBoolAttribute ("fw_state", true); // no control in the editor changes it
             cab_state = xmlState->getBoolAttribute ("cab_state");
 
             current_model_index = xmlState->getIntAttribute("current_model_index");
-            File temp = xmlState->getStringAttribute("folder");
-            folder = temp;
+            if (const auto path = xmlState->getStringAttribute("folder"); File::isAbsolutePath (path) && File (path).isDirectory())
+                folder = path;
+            loadSavedModel (xmlState->getStringAttribute ("saved_model"), data);
+
+           #if ! PROTEUS_HEADLESS
             if (auto* editor = dynamic_cast<ProteusAudioProcessorEditor*> (getActiveEditor()))
+            {
                 editor->resetImages();
-
-            if (saved_model.existsAsFile()) {
-                loadConfig(saved_model);
-            }          
-
+                editor->loadFromFolder();
+            }
+           #endif
         }
     }
 }
 
-void ProteusAudioProcessor::set_ampEQ(float bass_slider, float mid_slider, float treble_slider)
+static nlohmann::json parseModel(const String& json)
 {
-    eq4band.setParameters(bass_slider, mid_slider, treble_slider, 0.0f);
-    eq4band2.setParameters(bass_slider, mid_slider, treble_slider, 0.0f);
+    // Discarded, not thrown, if it is no JSON
+    return nlohmann::json::parse(json.toRawUTF8(), json.toRawUTF8() + json.getNumBytesAsUTF8(), nullptr, false);
 }
 
-void ProteusAudioProcessor::loadConfig(File configFile)
+bool ProteusAudioProcessor::isModel(const String& json)
 {
-    this->suspendProcessing(true);
-    pauseVolume = 3;
-    String path = configFile.getFullPathName();
-    char_filename = path.toUTF8();
+    return RT_LSTM::isValid(parseModel(json));
+}
 
-    LSTM.reset();
-    LSTM2.reset();
+bool ProteusAudioProcessor::loadConfig(File configFile)
+{
+    if (! loadModel(configFile.getFileName(), configFile.loadFileAsString()))
+        return false;
 
-    LSTM.load_json(char_filename);
-    LSTM2.load_json(char_filename);
+    saved_model = configFile;
+    return true;
+}
 
-    if (LSTM.input_size == 1) {
-        conditioned = false;
-    } else {
-        conditioned = true;
+bool ProteusAudioProcessor::loadModel(const String& fileName, const String& json)
+{
+    if (json == model_json && json.isNotEmpty())
+    {
+        saved_model = folder.getChildFile (fileName);
+        return true;
     }
 
-    //saved_model = configFile;
+    const auto weights_json = parseModel(json);
+    if (! RT_LSTM::isValid(weights_json))
+        return false;
+
+    // Everything that takes time happens in new networks, while the old ones may still be playing
+    auto newLSTM = std::make_unique<RT_LSTM>(), newLSTM2 = std::make_unique<RT_LSTM>();
+    newLSTM->load_json(weights_json);
+    newLSTM2->load_json(weights_json);
+    newLSTM->reset();
+    newLSTM2->reset();
+
+    this->suspendProcessing(true);
+    newLSTM->previousParam1 = LSTM->previousParam1;
+    newLSTM2->previousParam1 = LSTM2->previousParam1;
+    std::swap(LSTM, newLSTM);
+    std::swap(LSTM2, newLSTM2);
+    pauseVolume = 3;
+    conditioned = LSTM->input_size > 1;
     model_loaded = true;
     this->suspendProcessing(false);
+
+    saved_model = folder.getChildFile (fileName);
+    model_json = json;
+    model_data.clear();
+    return true;
+}
+
+void ProteusAudioProcessor::loadSavedModel (const String& path, const String& data)
+{
+    // Of a path from any system
+    auto fileName = path.substring (path.lastIndexOfAnyOf ("/\\") + 1).trimCharactersAtStart ("~.");
+    if (! fileName.endsWithIgnoreCase (".json"))
+        fileName = "Model.json";
+
+    if (data.isNotEmpty())
+    {
+        MemoryOutputStream compressed;
+        if (Base64::convertFromBase64 (compressed, data))
+        {
+            MemoryInputStream input (compressed.getData(), compressed.getDataSize(), false);
+            GZIPDecompressorInputStream decompressed (&input, false);
+            MemoryBlock json;
+            decompressed.readIntoMemoryBlock (json, 1 << 24);
+            if (loadModel (fileName, json.toString()))
+                return;
+        }
+    }
+
+    if (File::isAbsolutePath (path) && File (path).existsAsFile() && loadConfig (path))
+        return;
+
+    // A state without a model, or with one that is gone
+    this->suspendProcessing(true);
+    model_loaded = false;
+    conditioned = false;
+    this->suspendProcessing(false);
+    saved_model = File();
+    model_json.clear();
+    model_data.clear();
 }
 
 
